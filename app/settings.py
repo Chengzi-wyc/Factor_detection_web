@@ -34,3 +34,8 @@ RISK_FREE_RATE = 0.0
 FILTER_LIMIT_UP = True
 
 DEFAULT_START = "2024-01-01"
+
+
+def use_demo() -> bool:
+    """DEMO=1 时用样例行情，不连 ClickHouse。"""
+    return os.environ.get("DEMO", "").strip().lower() in {"1", "true", "yes"}

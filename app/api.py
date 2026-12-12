@@ -2,6 +2,8 @@
 """FastAPI 服务。
 
     uvicorn app.api:app --host 0.0.0.0 --port 8765
+
+没有 ClickHouse 时加上 DEMO=1，用样例行情。
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import threading
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 
@@ -21,10 +24,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import db
+from . import db, sample
 from .factors import factor_family
 from .pipeline import run_factor
-from .settings import DEFAULT_START
+from .settings import DEFAULT_START, use_demo
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +35,33 @@ ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "frontend" / "dist"
 SAVE_DIR = Path(os.environ.get("SAVE_DIR", ROOT / "saved_results"))
 
-app = FastAPI(title="Factor Lab")
+
+def _warm_demo() -> None:
+    """样例模式下把几条结果先算好，页面打开就有图。已有同名文件则跳过。"""
+    panel = sample.panel()
+    start = panel.calendar[0].strftime("%Y-%m-%d")
+    end = panel.calendar[-1].strftime("%Y-%m-%d")
+    have = {path.stem for path in SAVE_DIR.glob("*.json")} if SAVE_DIR.is_dir() else set()
+    for name in sample.PREVIEW:
+        if _safe_name(name) in have:
+            continue
+        try:
+            item = run_factor(name, sample.factor(name), panel)
+            item.update(start=start, end=end)
+            _save_result(item)
+            log.info("样例结果 %s 已写入", name)
+        except Exception:
+            log.exception("样例因子 %s 计算失败", name)
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    if use_demo():
+        _warm_demo()
+    yield
+
+
+app = FastAPI(title="Factor Lab", lifespan=_lifespan)
 if (DIST / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
 
@@ -57,6 +86,8 @@ def _parse_date(text: str, field: str) -> date:
 
 
 def _known_factors() -> list[dict]:
+    if use_demo():
+        return sample.catalog()
     global _factor_cache
     with _cache_lock:
         if not _factor_cache:
@@ -94,15 +125,23 @@ def _run(job_id: str) -> None:
     start, end = job["start"], job["end"]
     job["status"] = "running"
     try:
-        client = db.get_client()
-        job["message"] = "读取行情"
-        panel = db.load_market(client, start, end)
+        if use_demo():
+            job["message"] = "读取样例行情"
+            panel = sample.market(start, end)
+            client = None
+        else:
+            client = db.get_client()
+            job["message"] = "读取行情"
+            panel = db.load_market(client, start, end)
         if not panel.adjusted:
             job["warning"] = "行情表没有 pre_close，收益未复权"
         for i, name in enumerate(job["factors"]):
             job["message"] = f"正在回测 {name}"
             try:
-                factor = db.load_factor(client, name, start, end)
+                if use_demo():
+                    factor = sample.factor_between(name, start, end)
+                else:
+                    factor = db.load_factor(client, name, start, end)
                 item = run_factor(name, factor, panel)
             except Exception as exc:
                 log.exception("factor %s failed", name)

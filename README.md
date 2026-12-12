@@ -59,8 +59,28 @@ uvicorn app.api:app --host 0.0.0.0 --port 8765
 
 浏览器打开 `http://127.0.0.1:8765`。前端开发调试时可在 `frontend/` 下运行 `npm run dev`，Vite 已将 `/api` 代理到 `127.0.0.1:8765`。
 
+没有 ClickHouse 时见下面的「样例数据」。
+
+## 样例数据
+
+环境变量 `DEMO=1` 时，接口用程序里生成的样例行情，不连数据库。依赖安装和前端构建同上。
+
+```bash
+DEMO=1 uvicorn app.api:app --host 127.0.0.1 --port 8765
+```
+
+Windows PowerShell：
+
+```powershell
+$env:DEMO = "1"
+uvicorn app.api:app --host 127.0.0.1 --port 8765
+```
+
+浏览器打开 `http://127.0.0.1:8765`。启动时会先算几条样例因子，算完即可看到图。其余因子在列表里勾选后再回测。结果写在 `saved_results/`，改接真实库之前删掉这个目录。
+
 ## 测试
 
 ```bash
+pip install pytest httpx scipy
 pytest -v
 ```
